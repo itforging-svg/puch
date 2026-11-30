@@ -3,6 +3,13 @@
 !.env.example
 venv/
 .venv/
+.venv-workers/
+.uv-cache/
+.uv-python/
+.uv-python-cache/
+python_modules/
+.cloudflare-stage/
+.wrangler/
 .vscode/
 .codex/
 __pycache__/
@@ -17,3 +24,4 @@ reports/
 *.xlsx
 *.xls
 *.csv
+.dev.vars*

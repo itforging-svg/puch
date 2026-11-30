@@ -71,6 +71,11 @@ def require_dashboard_login():
         return redirect("/portal")
 
 
+@app.get("/health")
+def health_check():
+    return {"status": "ok"}, 200
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     error = ""

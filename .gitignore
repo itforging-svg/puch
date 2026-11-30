@@ -3,6 +3,14 @@
 !.env.example
 venv/
 .venv/
+.venv-workers/
+.uv-cache/
+.uv-python/
+.uv-python-cache/
+python_modules/
+pylock.toml
+.cloudflare-stage/
+.wrangler/
 .vscode/
 .codex/
 __pycache__/
@@ -17,3 +25,4 @@ reports/
 *.csv
 .pytest_cache/
 .mypy_cache/
+.dev.vars*
