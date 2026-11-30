@@ -8,6 +8,8 @@ import re
 
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
+from psycopg2.extras import execute_values
+from sqlalchemy import insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from extensions import db
@@ -314,27 +316,95 @@ def import_attendance_workbook(file_bytes, filename, reprocess=False):
         employee_ids = [employee.id for employee in employee_by_code.values()]
         date_start = min(item["attendance_date"] for item in parsed_rows)
         date_end = max(item["attendance_date"] for item in parsed_rows)
-        existing_records = Attendance.query.filter(
+        existing_records = db.session.query(
+            Attendance.id,
+            Attendance.employee_id,
+            Attendance.attendance_date,
+        ).filter(
             Attendance.employee_id.in_(employee_ids),
             Attendance.attendance_date >= date_start,
             Attendance.attendance_date <= date_end,
         ).all()
-        attendance_by_key = {
-            (record.employee_id, record.attendance_date): record
-            for record in existing_records
+        existing_id_by_key = {
+            (employee_id, attendance_date): attendance_id
+            for attendance_id, employee_id, attendance_date in existing_records
         }
 
+        now_utc = datetime.utcnow()
+        insert_rows = []
+        update_rows = []
         for item in parsed_rows:
             employee = employee_by_code[item.pop("employee_code")]
             key = (employee.id, item["attendance_date"])
-            attendance = attendance_by_key.get(key)
-            if attendance is None:
-                attendance = Attendance(employee_id=employee.id)
-                db.session.add(attendance)
-                attendance_by_key[key] = attendance
-            for field, value in item.items():
-                setattr(attendance, field, value)
-            attendance.source_file = file_hash
+            item["employee_id"] = employee.id
+            item["source_file"] = file_hash
+            item["imported_at"] = now_utc
+            existing_id = existing_id_by_key.get(key)
+            if existing_id is None:
+                insert_rows.append(item)
+            else:
+                item["id"] = existing_id
+                update_rows.append(item)
+
+        batch_size = 1000
+        for start in range(0, len(insert_rows), batch_size):
+            db.session.execute(insert(Attendance).values(insert_rows[start:start + batch_size]))
+
+        if update_rows:
+            conn = db.session.connection()
+            if conn.dialect.name == "postgresql":
+                update_sql = """
+                    UPDATE attendance AS a SET
+                        employee_id = v.employee_id,
+                        attendance_date = v.attendance_date,
+                        attendance_status = v.attendance_status,
+                        source_serial = v.source_serial,
+                        shift_start = v.shift_start,
+                        shift_end = v.shift_end,
+                        shift_minutes = v.shift_minutes,
+                        actual_in = v.actual_in,
+                        actual_out = v.actual_out,
+                        worked_minutes = v.worked_minutes,
+                        late_minutes = v.late_minutes,
+                        late_out_minutes = v.late_out_minutes,
+                        early_in_minutes = v.early_in_minutes,
+                        early_exit_minutes = v.early_exit_minutes,
+                        less_work_minutes = v.less_work_minutes,
+                        more_work_minutes = v.more_work_minutes,
+                        reason = v.reason,
+                        source_file = v.source_file,
+                        source_row = v.source_row,
+                        imported_at = v.imported_at
+                    FROM (VALUES %s) AS v(
+                        id, employee_id, attendance_date, attendance_status, source_serial,
+                        shift_start, shift_end, shift_minutes, actual_in, actual_out,
+                        worked_minutes, late_minutes, late_out_minutes, early_in_minutes,
+                        early_exit_minutes, less_work_minutes, more_work_minutes,
+                        reason, source_file, source_row, imported_at
+                    )
+                    WHERE a.id = v.id
+                """
+                template = (
+                    "(%s::integer, %s::integer, %s::date, %s::varchar, %s::integer, "
+                    "%s::time, %s::time, %s::integer, %s::time, %s::time, "
+                    "%s::integer, %s::integer, %s::integer, %s::integer, "
+                    "%s::integer, %s::integer, %s::integer, "
+                    "%s::text, %s::varchar, %s::integer, %s::timestamp)"
+                )
+                tuples = [
+                    (
+                        r["id"], r["employee_id"], r["attendance_date"], r["attendance_status"], r["source_serial"],
+                        r["shift_start"], r["shift_end"], r["shift_minutes"], r["actual_in"], r["actual_out"],
+                        r["worked_minutes"], r["late_minutes"], r["late_out_minutes"], r["early_in_minutes"],
+                        r["early_exit_minutes"], r["less_work_minutes"], r["more_work_minutes"],
+                        r["reason"], r["source_file"], r["source_row"], r["imported_at"],
+                    )
+                    for r in update_rows
+                ]
+                with conn.connection.cursor() as cursor:
+                    execute_values(cursor, update_sql, tuples, template=template, page_size=batch_size)
+            else:
+                db.session.bulk_update_mappings(Attendance, update_rows)
 
         history = previous or UploadHistory(file_name=clean_filename, file_hash=file_hash)
         history.file_name = clean_filename
