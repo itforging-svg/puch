@@ -17,6 +17,6 @@
   },
   "vars": {
     "APP_ENV": "production",
-    "ORIGIN_URL": ""
+    "ORIGIN_URL": "https://attendance-dashboard-production-3bb36b16.up.railway.app"
   }
 }
