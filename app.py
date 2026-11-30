@@ -9,7 +9,7 @@ import plotly.graph_objects as go
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 from flask import Flask, jsonify, redirect, request, render_template_string, url_for
 from flask_login import LoginManager, current_user, login_user, logout_user
-from sqlalchemy import func, text
+from sqlalchemy import func, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -1066,8 +1066,12 @@ def ensure_attendance_columns():
         "more_work_minutes": "INTEGER",
         "reason": "TEXT",
     }
+    existing = {col["name"] for col in inspect(db.engine).get_columns("attendance")}
+    missing = {col: sql_type for col, sql_type in additions.items() if col not in existing}
+    if not missing:
+        return
     with db.engine.begin() as connection:
-        for column, sql_type in additions.items():
+        for column, sql_type in missing.items():
             connection.execute(text(
                 f"ALTER TABLE attendance ADD COLUMN IF NOT EXISTS {column} {sql_type}"
             ))
@@ -1075,13 +1079,19 @@ def ensure_attendance_columns():
 
 def ensure_employee_columns():
     """Add employee master fields to existing PostgreSQL installations."""
+    additions = {
+        "joining_date": "DATE",
+        "enroll_no": "VARCHAR(50)",
+    }
+    existing = {col["name"] for col in inspect(db.engine).get_columns("employees")}
+    missing = {col: sql_type for col, sql_type in additions.items() if col not in existing}
+    if not missing:
+        return
     with db.engine.begin() as connection:
-        connection.execute(text(
-            "ALTER TABLE employees ADD COLUMN IF NOT EXISTS joining_date DATE"
-        ))
-        connection.execute(text(
-            "ALTER TABLE employees ADD COLUMN IF NOT EXISTS enroll_no VARCHAR(50)"
-        ))
+        for column, sql_type in missing.items():
+            connection.execute(text(
+                f"ALTER TABLE employees ADD COLUMN IF NOT EXISTS {column} {sql_type}"
+            ))
 
 
 def ensure_admin_role_allowed():
