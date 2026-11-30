@@ -1,64 +1,26 @@
 $ErrorActionPreference = 'Stop'
 
-function ConvertFrom-SecureStringText([Security.SecureString]$Value) {
-    $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Value)
-    try {
-        return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
-    }
-    finally {
-        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)
-    }
+$wranglerConfigPath = Join-Path $PSScriptRoot 'wrangler.jsonc'
+if (-not (Test-Path -LiteralPath $wranglerConfigPath)) {
+    throw "Missing Wrangler configuration: $wranglerConfigPath"
 }
 
-$databaseUrlSecure = Read-Host 'Enter the Supabase direct PostgreSQL connection URL' -AsSecureString
-if ($databaseUrlSecure.Length -eq 0) {
-    $databaseUrlSecure.Dispose()
-    throw 'A direct PostgreSQL connection URL is required.'
+$config = Get-Content -LiteralPath $wranglerConfigPath -Raw | ConvertFrom-Json
+$configuredOrigin = if ($config.vars -and $config.vars.ORIGIN_URL) { $config.vars.ORIGIN_URL.Trim() } else { '' }
+
+if ([string]::IsNullOrWhiteSpace($configuredOrigin)) {
+    $originInput = Read-Host 'Enter the backend container ORIGIN_URL (e.g. https://your-service.up.railway.app)'
+    if ([string]::IsNullOrWhiteSpace($originInput)) {
+        throw 'ORIGIN_URL is required when not already set in wrangler.jsonc.'
+    }
+    Write-Host 'Deploying Cloudflare Worker proxy with provided ORIGIN_URL...'
+    & npx wrangler deploy --var "ORIGIN_URL:$($originInput.Trim())"
+}
+else {
+    Write-Host "Deploying Cloudflare Worker proxy targeting $configuredOrigin..."
+    & npx wrangler deploy
 }
 
-$databaseUrl = ConvertFrom-SecureStringText $databaseUrlSecure
-if ($databaseUrl -notmatch '^postgres(ql)?://') {
-    $databaseUrl = $null
-    $databaseUrlSecure.Dispose()
-    throw 'Use the direct Supabase PostgreSQL connection URL, not SUPABASE_URL or the publishable key.'
-}
-
-$randomBytes = [byte[]]::new(48)
-$randomGenerator = [Security.Cryptography.RandomNumberGenerator]::Create()
-try {
-    $randomGenerator.GetBytes($randomBytes)
-}
-finally {
-    $randomGenerator.Dispose()
-}
-$secretKey = [Convert]::ToBase64String($randomBytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
-[Array]::Clear($randomBytes, 0, $randomBytes.Length)
-
-$temporarySecretsFile = Join-Path ([IO.Path]::GetTempPath()) ('.attendance-worker-secrets-' + [guid]::NewGuid().ToString('N') + '.json')
-try {
-    $secrets = [ordered]@{
-        DATABASE_URL = $databaseUrl
-        SECRET_KEY = $secretKey
-    }
-    $json = $secrets | ConvertTo-Json -Compress
-    $utf8WithoutBom = [System.Text.UTF8Encoding]::new($false)
-    [IO.File]::WriteAllText($temporarySecretsFile, $json, $utf8WithoutBom)
-
-    Write-Host 'Building and deploying the Attendance Dashboard container...'
-    & npx wrangler deploy --secrets-file $temporarySecretsFile
-    if ($LASTEXITCODE -ne 0) {
-        throw "Wrangler deployment failed with exit code $LASTEXITCODE."
-    }
-}
-finally {
-    $databaseUrl = $null
-    $secretKey = $null
-    $json = $null
-    $secrets = $null
-    if ($databaseUrlSecure) {
-        $databaseUrlSecure.Dispose()
-    }
-    if (Test-Path -LiteralPath $temporarySecretsFile) {
-        Remove-Item -LiteralPath $temporarySecretsFile -Force -ErrorAction SilentlyContinue
-    }
+if ($LASTEXITCODE -ne 0) {
+    throw "Wrangler deployment failed with exit code $LASTEXITCODE."
 }
