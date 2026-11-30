@@ -11,6 +11,7 @@ from flask import Flask, jsonify, redirect, request, render_template_string, url
 from flask_login import LoginManager, current_user, login_user, logout_user
 from sqlalchemy import func, text
 from sqlalchemy.exc import SQLAlchemyError
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from attendance_export import build_attendance_workbook
@@ -31,6 +32,7 @@ from master_import import import_employee_master, is_employee_master_workbook
 
 app = Flask(__name__)
 app.config.from_object(Config)
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
 if os.getenv("APP_ENV", "development").lower() == "production":
     if not app.config.get("SECRET_KEY") or len(app.config["SECRET_KEY"]) < 32:
         raise RuntimeError("Production requires a SECRET_KEY with at least 32 characters.")
