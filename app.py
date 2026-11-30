@@ -138,7 +138,7 @@ def home():
 
 
 @app.route("/healthz")
-def health_check():
+def healthz_check():
     try:
         db.session.execute(text("SELECT 1"))
         return jsonify({"status": "ok"})
